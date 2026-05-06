@@ -1,0 +1,804 @@
+---
+title: "Analisis y Creación de Modelos Lineales Generalizados"
+author: "Jose Manuel Bragado Villegas"
+date: "`r Sys.Date()`"
+output:
+  pdf_document:
+    latex_engine: xelatex
+  word_document: default
+---
+```{r setup, include=FALSE}
+#limpiamos ambiente
+rm(list = ls(all.names = TRUE))
+
+# Configuración global de los bloques de código (chunk's)
+knitr::opts_chunk$set(
+	echo = FALSE,
+	fig.align = "center",
+	fig.dim = c(6.0, 5.0),
+	fig.pos = "H",
+#Agregamos configuraciones para evitar mensajes de advertencias y de errores en el archivo
+	message = FALSE,
+	warning = FALSE,
+	error = F
+)
+
+library(readxl)
+library(ggplot2)
+library(GGally)
+library(car)
+library(tseries)
+library(multcomp)
+library(tidyverse)
+library(dplyr)
+library(DHARMa)
+library(MASS)
+library(patchwork)
+library(VGAM)
+library(kableExtra)
+library(broom)
+```
+
+# 1. Inferencia sobre presión arterial diastólica, a partir del indice de masa corporal, considerando la edad y el sexo.
+
+Se proporcionaron datos de 670 pacientes con el fin de analizar la posible asociación entre la presión arterial diastólica (bpdiast) y el índice de masa corporal (IMC). El objetivo del estudio es determinar si un IMC más elevado se correlaciona con niveles mayores de presión arterial diastólica, considerando el sexo y la edad de los pacientes, pues la presión arterial diastólica podría variar de acuerdo con estos factores.
+
+Comenzamos el análisis presentando un panel de distintas graficas.
+```{r, fig.width=7, fig.height=6, fig.align='center', out.width='60%'}
+#creamos la base de datos 
+df_RLM<- read_excel("C:/Users/josem/OneDrive/Documentos/Tarea_Seminario_Estadistica/Preg1B.csv.xlsx")
+df_RLM$sex <- as.factor(df_RLM$sex)
+
+df_RLM<- df_RLM %>%
+  select(bpdiast,bmi,age,sex)
+
+#creamos una grafica para la observacion de los datos 
+ggpairs(df_RLM, 
+        # Aquí le decimos a la función qué columnas usar
+        columns = c("bpdiast", "bmi", "age", "sex"),
+        
+        # Agregamos nombres
+        columnLabels = c("Presión Diastólica", "IMC", "Edad", "Sexo"),
+        
+        
+        mapping = aes(color = sex, alpha = 1))+
+  
+  labs(title = "Relación entre Presion Arterial Diastolica, Indice de Masa Corporal, Edad y Sexo",
+       subtitle = "Matriz de correlación y distribución de la muestra") +
+  theme_minimal() +
+  theme(plot.title = element_text(face = "bold", size = 10), strip.text = element_text(size = 6) 
+  )
+  
+```
+Como podemos obserbar este panel es muy rico en informacion asi que lo desglozaremos parte por parte. La figura presenta una matriz de diagramas de dispersión y correlación que analiza la relación bivariada entre cuatro variables numéricas (presión diastólica, IMC, colesterol total y edad), divididos por sexo.
+
+Iniciando por la diagonal, al observar las distribuciones individuales, se destaca la variable de edad donde muestra una distribución bimodal, indicando dos grupos de edad predominantes en la muestra.
+
+Al analizar las diferencias por sexo (boxplots en la columna derecha), las medianas de las variables clínicas son notablemente similares entre ambos grupos, aunque el grupo 1 (rojo/hombres) parece presentar una mediana ligeramente superior en la presión diastólica respecto al grupo 2 (azul/mujeres).
+
+En cuanto a las relaciones bivariadas, todas las variables muestran correlaciones positivas. Los hallazgos más relevantes son:
+
+Presión Diastólica e IMC: Presentan la segunda correlación general más fuerte (0.392), manteniéndose relativamente consistente en ambos sexos (0.354 y 0.422).
+
+Las nubes de dispersión (triángulo inferior) confirman estas tendencias ascendentes de forma visual, con los datos de ambos sexos superponiéndose de manera bastante homogénea en la mayoría de los cruces.
+
+Derivado de la anterior, creamos dos modelos lineales multiples para intentar adaptar nuestros modelos de mejor manera a los datos. 
+```{r tabla-modelos, echo=FALSE, message=FALSE, warning=FALSE}
+# 1. Los datos de tu tabla
+datos_modelos <- data.frame(
+  Tipo = c("Regresión lineal", "Regresión lineal"),
+  Info.Adicional1 = c("Comp. principales", "Comp. principales"),
+  Info.Adicional2 = c("Sin transformaciones", "Trans: age^(-1.8)"),
+  Fórmula = c("b0+b1age+b2bmi+b3sexo", "b0+b1age^(-1.8)+b2bmi+b3sexo"),
+  AIC = c(5082.962, 5072.590)
+)
+# 2. Generar la tabla con el estilo exacto de tu imagen
+datos_modelos %>%
+  kbl(booktabs = TRUE, 
+      align = "c", 
+      col.names = c("Tipo", "Información Adicional 1", "Información Adicional 2", "Fórmula", "AIC")) %>%
+  kable_styling(latex_options = c("striped", "hold_position"), 
+                full_width = FALSE, font_size = 7)
+  
+```
+Despues de realizar un analisis variable por variable, y utilizando la función Box-Tidwell pudimos llegar a que el modelo escogido fue aquel en el que se transformó la variable age, elevándola a la potencia de −1.8, y tuvo un AIC mucho menor que el de componentes principales.
+$$\boldsymbol{E[bpdiast : sex, bmi, age] = \beta_0 + \beta_1(sex) + \beta_2(bmi) + \beta_3(age^{-1.8})}$$
+
+A continuación, se presentamos algunas graficas para la verificación de supuestos de dicho modelo:
+```{r, fig.align = 'center', out.width = "70%", fig.height = 4.5, fig.width = 7, fig.pos="H", out.extra="",out.width='60%'}
+fit_bxtd = lm(bpdiast ~ sex+(bmi)+I(age^(-1.8)), data = df_RLM)
+
+# Reduje el 4 a un 2.5 para que no te genere un bloque en blanco gigante arriba
+par(mfrow = c(2,2), mgp = c(2,0.7,0), mar = c(3,3,1.5,1), oma = c(0, 0, 2.5, 0))
+
+plot(fit_bxtd, 1, sub.caption = "") #linealidad
+plot(fit_bxtd, 3, sub.caption = "") #homocedasticidad
+plot(fit_bxtd, 2, sub.caption = "") #Normalidad
+
+# Tu título (ajustado al nuevo margen)
+mtext("Diagnóstico del Modelo", side = 3, outer = TRUE, cex = 1.2, font = 2)
+```
+El panel de diagnóstico gráfico sugiere que el modelo de regresión lineal propuesto cumple satisfactoriamente con los supuestos matemáticos subyacentes, indicando un buen ajuste global a los datos.
+
+En primer lugar, el supuesto de linealidad se evalúa mediante el gráfico de Residuos vs. Valores Ajustados (Residuals vs Fitted). En este panel, se observa que la línea de tendencia central (en rojo) se mantiene plana y cercana al cero a lo largo del eje horizontal. Asimismo, los residuos se distribuyen muy bien, parece que hay la misma cantidad de puntos arriba y abajo de la linea punteada, lo que confirma que la relación modelada es adecuadamente lineal.
+
+Por otro lado, el supuesto de homocedasticidad (varianza constante de los errores) se confirma en el gráfico de Ubicación de Escala (Scale-Location). La dispersión homogénea de la nube de puntos indica que la varianza de los residuos se mantiene estable a lo largo de los distintos valores ajustado.
+
+Finalmente, el gráfico de Cuantiles Teóricos (Q-Q Residuals) muestra que los puntos se alinean casi perfectamente sobre la diagonal punteada en el centro de la distribución, por lo tanto, se concluye que los residuos siguen una distribución normal. 
+
+En el siguiente panel podemos apreciar de mejor manera cómo se comporta la **linealidad** de cada una de las variables:
+
+```{r graficas-residuales, echo=FALSE, fig.cap="Gráficas para supuesto de linealidad de cada variable.", fig.align='center', message=FALSE, warning=FALSE, results='hide',out.width='50%'}
+
+residualPlots(fit_bxtd)
+```
+Para evaluar la correcta especificación del modelo y el cumplimiento de los supuestos para cada variable individual, se analizó el panel de residuos de Pearson frente a las variables predictoras y los valores ajustados. En el caso de la variable categórica sexo, los diagramas de caja muestran que los residuos están centrados en cero y presentan una dispersión similar para ambos grupos.
+
+Para las variables continuas, tanto el Índice de Masa Corporal (bmi) como la variable transformada I(age^(-1.8)) muestran curvas de suavizado planas y alineadas con el cero. Esto evidencia que el modelo ha capturado adecuadamente las relaciones lineales y que la transformación de Box-Tidwell aplicada a la edad fue efectiva para corregir la no linealidad inicial. 
+
+Para la **Normalidad** tenemos la siguiente tabla con distintas pruebas:
+
+```{r}
+# 1. Extraer los residuos estandarizados
+std_resid <- broom::augment(fit_bxtd)$.std.resid
+
+# 2. Correr y guardar las pruebas
+test_sw <- shapiro.test(std_resid)
+test_ks <- nortest::lillie.test(std_resid)
+test_jb <- tseries::jarque.bera.test(std_resid)
+
+# 3. Crear el data frame con los resultados
+tabla_normalidad <- data.frame(
+  Prueba = c("Shapiro-Wilk", "Lilliefors", "Jarque-Bera"),
+  Estadistico = c(test_sw$statistic, test_ks$statistic, test_jb$statistic),
+  Valor_p = c(test_sw$p.value, test_ks$p.value, test_jb$p.value)
+)
+
+# 4. Formatear los números para que se vean limpios (redondear a 4 decimales)
+tabla_normalidad <- tabla_normalidad %>%
+  mutate(
+    Estadistico = round(Estadistico, 4),
+    # Si el valor p es muy pequeñito, mostramos "< 0.001", si no, lo redondeamos
+    Valor_p = ifelse(Valor_p < 0.001, "< 0.001", round(Valor_p, 4)) 
+  )
+
+# 5. Imprimir la tabla con el mismo estilo que ya usas
+tabla_normalidad %>%
+  kbl(booktabs = TRUE, 
+      align = "lcc", # lcc = Izquierda, Centro, Centro
+      col.names = c("Prueba de Normalidad", "Estadístico", "Valor p"),
+      caption = "Pruebas de Normalidad para los Residuos Estandarizados") %>%
+  kable_styling(latex_options = c("striped", "hold_position"), 
+                full_width = FALSE)
+```
+Donde podemos observar que con una significansia de 0.05, podemos decir que pasa las pruebas de normalidad.
+
+Por ultimo y no menos importante **Homocesdasticidad**
+```{r}
+#1. Correr y guardar las pruebas de homocedasticidad
+test_bg <- lmtest::bgtest(fit_bxtd)
+test_ncv <- car::ncvTest(fit_bxtd)
+
+# 2. Crear el data frame extrayendo los valores
+# Nota: ncvTest usa nombres diferentes para guardar sus resultados
+tabla_homo <- data.frame(
+  Prueba = c("Breusch-Godfrey", "Varianza No Constante (Breusch-Pagan)"),
+  Estadistico = c(test_bg$statistic, test_ncv$ChiSquare),
+  Valor_p = c(test_bg$p.value, test_ncv$p)
+)
+
+# 3. Formatear los números para mantener la estética limpia
+tabla_homo <- tabla_homo %>%
+  mutate(
+    Estadistico = round(Estadistico, 4),
+    Valor_p = ifelse(Valor_p < 0.001, "< 0.001", round(Valor_p, 4))
+  )
+
+# 4. Imprimir la tabla con el formato de tu documento
+tabla_homo %>%
+  kbl(booktabs = TRUE, 
+      align = "lcc", 
+      col.names = c("Prueba de Homocedasticidad", "Estadístico", "Valor p"),
+      caption = "Pruebas de Homocedasticidad para el Modelo Transformado") %>%
+  kable_styling(latex_options = c("striped", "hold_position"), 
+                full_width = FALSE)
+```
+Nuevamente podemos observar que con una significansia de 0.05, podemos decir que pasas las pruebas de homocedasticidad.
+
+Ahora que ya verificamos supuestos del modelo podemos empezar con el analisis, primero verificaremos si existe una diferencia significativa entre sexos, planteando la siguiente hipotesis.
+
+$$H_0 : \beta_3 = 0 \quad vs. \quad H_a : \beta_3 \neq 0$$
+Tenemos un p- valor menor a 1.386e-09 y con una significansia de 0.05 se rechaza $H_0$, donde concluimos que si existe diferencia en hombres y mujeres respecto a la presión diastólica.
+
+Tambien probaremos $\beta_2 > 0$, para poder asegurar que para una persona de cierta edad y sexo tener un índice de masa corporal alto se asocia con una alta presión arterial.
+$$H_0 : \beta_2 <= 0 \quad vs. \quad H_a : \beta_2 > 0$$
+Se rechaza $H_0$ con un p-value menor a 2e-16, podemos concluir que para una persona de cierta edad y sexo tener un indice de masa corporal alto se asocia con una alta presión arterial. 
+
+Con todo lo desarrollado anteriormente, mostraremos una gráfica con la estimación puntual asociada a la relación entre presión arterial diastólica y el índice de masa corporal, donde consideraremos tres posibles edades: 30, 45 y 65, asi como la diferencia entre mujeres y hombres.
+```{r, fig.align='center', out.width="80%", fig.height=4, fig.width=7, fig.pos="H", out.extra="", echo=FALSE, warning=FALSE, message=FALSE, out.width='50%'}
+library(ggplot2) # Asegúrate de cargar la librería si no lo has hecho antes
+
+# 1. Crear un rango continuo para el BMI (por ejemplo, del 15 al 50)
+rango_bmi <- seq(15, 54, length.out = 100)
+
+# 2. Crear todas las combinaciones que pide tu tarea
+nuevos_datos <- expand.grid(
+  bmi = rango_bmi,
+  age = c(30, 45, 65),
+  sex = c("2", "1") 
+)
+
+# 3. Predecir la presión diastólica usando tu modelo ajustado
+nuevos_datos$bpdiast_pred <- predict(fit_bxtd, newdata = nuevos_datos)
+
+# 4. Crear la gráfica resumen
+ggplot(nuevos_datos, aes(x = bmi, y = bpdiast_pred, color = factor(age), linetype = factor(sex))) +
+  geom_line(size = 1) +
+  labs(
+    title = "Efecto del BMI en la Presión Diastólica por Edad y Sexo",
+    x = "Índice de Masa Corporal (BMI)",
+    y = "Presión Arterial Diastólica Esperada",
+    color = "Edad (años)",
+    linetype = "Sexo"
+  ) +
+  theme_minimal()
+```
+Donde podemos corroborar aún más las hipótesis que hicimos, observamos que existe diferencia entre hombres y mujeres, que conforme avanza la edad la presión arterial también aumenta, y que existe una relación positiva con respecto al índice de masa corporal y la presión diastólica.
+
+## 1.1 Utilizando un modelo lineal generalizado para realizar inferencia sobre presión arterial diastólica, a partir del indice de masa corporal, considerando la edad y el sexo.
+
+Anteriormente desarrollamos un modelo lineal multiple, para añadir mas complejidad a nuesto modelo utilizaremos un generalizado. 
+En la tabla de abajo se muestran 5 modelos distintos y el modelo anterior para poder compararlos.
+
+```{r tabla-resumen-aic, echo=FALSE, warning=FALSE, message=FALSE}
+
+# 1. Recreando los datos
+tabla_aic <- data.frame(
+  Distribucion = c("Gaussian", "Gaussian", "Gaussian", "Gaussian", "Gaussian", "Gaussian"),
+  Liga = c("Identidad", "Identidad", "Identidad", "log", "log","Identidad"),
+  Formula= c("b0 + b1log(bmi) + b2age + b3age^2 + b4age^3 + b5age^4 + b6age^5 + b7sex",
+             "b0 + b1log(bmi) + b2age + b3age^2 + b4sex",
+             "b0 + b1bmi^(0.5) + b2age + b3age^2 + b4age^3 + b5age^4 + b6age^5 + b7sex", 
+             "b0 + b1log(bmi) + b2age + b3age^2 + b4age^3 + b5age^4 + b6age^5 + b7sex", 
+             "b0 + b1bmi^(-0.5) + b2age + b3age^2 + b4age^3 + b5age^4 + b6age^5 + b7sex", 
+             "b0 + b1age^(-1.8) + b2bmi + b3sexo"),
+  AIC = c(5068.271, 5068.441, 5068.499, 5068.710, 5068.779, 5072.590)
+)
+
+# 2. Generando la tabla con formato profesional
+tabla_aic %>%
+  rename(
+    Distribución = Distribucion,
+    `Función Liga` = Liga
+  ) %>%
+  kable(format = "latex", booktabs = TRUE, align = "c", 
+        caption = "Comparación de Modelos GLM según su valor AIC") %>%
+  kable_styling(
+    latex_options = c("striped", "hold_position"), 
+    position = "center",
+    full_width = FALSE
+  ) %>%
+  # ESTA ES LA MAGIA: Obligamos a la columna 3 a medir máximo 8 centímetros
+  column_spec(3, width = "8cm")
+
+```
+Después de realizar una optimización del proceso de creación de modelos, obtuvimos aquellos que tenían el menor AIC, los cuales se muestran en la tabla anterior. El modelo con el que nos quede fue el siguiente: 
+$$\boldsymbol{E[bpdiast] = \beta_0 + \beta_1 \log(bmi) + \beta_2(age) + \beta_3(age^2) + \beta_4(age^3) + \beta_5(age^4) + \beta_6(age^5) + \beta_7(sex)}$$
+A continuación, se presentamos algunas graficas para la verificación de supuestos de dicho modelo:
+```{r graficas-dharma, echo=FALSE, fig.width=10, fig.height=5, fig.align='center', dpi=300, fig.cap="Análisis de residuales simulados para el modelo seleccionado."}
+# Tu código original
+glm1 <- lm(bpdiast ~ I(log(bmi))+age+I(age^2)+I(age^3)+I(age^4)+I(age^5)+sex, data = df_RLM)
+set.seed(123)
+library(DHARMa) 
+glm1res <- simulateResiduals(fittedModel = glm1)
+plot(glm1res)
+
+```
+Observamos que, en la gráfica de la izquierda, los datos se encuentran perfectamente sobre la recta roja. El test KS obtuvo un p-valor de 0.96917, por lo que, para un nivel de significancia de 0.05, podemos decir que nuestro modelo proviene de la distribución teórica con la función de liga que escogimos. El test de dispersión obtuvo un p-valor de 0.784; así, para un nivel de significancia de 0.05, la varianza se modela adecuadamente. Por último, en la gráfica de la derecha, los puntos están bien dispersos por todo el cuadrado y las líneas grises se encuentran casi perfectamente sobre las líneas punteadas, por lo que la prueba de linealidad sale muy bien.
+
+Ahora que ya verificamos supuestos del modelo podemos empezar con el analisis probaremos $\beta_1 > 0$, para poder asegurar que para una persona de cierta edad y sexo tener un índice de masa corporal alto se asocia con una alta presión arterial.
+$$H_0 : \beta_1 <= 0 \quad vs. \quad H_a : \beta_1 > 0$$
+Se rechaza $H_0$ con un p-value menor a 2e-16, podemos concluir que para una persona de cierta edad y sexo tener un indice de masa corporal alto se asocia con una alta presión arterial.
+Con la prueba anterior, mostraremos una gráfica con la estimación puntual asociada a la relación entre presión arterial diastólica y el índice de masa corporal, donde consideraremos tres posibles edades: 30, 45 y 65, asi como la diferencia entre mujeres y hombres.
+```{r, fig.align='center', out.width="80%", fig.height=4, fig.width=7, fig.pos="H", out.extra="", echo=FALSE, warning=FALSE, message=FALSE, out.width='50%'}
+library(ggplot2) # Asegúrate de cargar la librería si no lo has hecho antes
+
+# 1. Crear un rango continuo para el BMI (por ejemplo, del 15 al 50)
+rango_bmi <- seq(15, 54, length.out = 100)
+
+# 2. Crear todas las combinaciones que pide tu tarea
+nuevos_datos <- expand.grid(
+  bmi = rango_bmi,
+  age = c(30, 45, 65),
+  sex = c("2", "1") 
+)
+
+# 3. Predecir la presión diastólica usando tu modelo ajustado
+nuevos_datos$bpdiast_pred <- predict(glm1, newdata = nuevos_datos)
+
+# 4. Crear la gráfica resumen
+ggplot(nuevos_datos, aes(x = bmi, y = bpdiast_pred, color = factor(age), linetype = factor(sex))) +
+  geom_line(size = 1) +
+  labs(
+    title = "Efecto del BMI en la Presión Diastólica por Edad y Sexo",
+    x = "Índice de Masa Corporal (BMI)",
+    y = "Presión Arterial Diastólica Esperada",
+    color = "Edad (años)",
+    linetype = "Sexo"
+  ) +
+  theme_minimal()
+```
+En esta grafica podemos ver que tanto hombres como mujeres la función de edad 65 esta por debajo de la de 45, y que existe una relación positiva con respecto al índice de masa corporal y la presión diastólica.
+
+## 1.2 Conclusión final y comparación de los dos modelos.
+La diferencia principal que podemos argumentar es que cada modelo asume una relación distinta entre el BMI y la presión arterial a medida que la persona gana peso. El modelo lineal supone que, por cada unidad que aumenta el BMI, la presión diastólica se incrementa de manera proporcional, sin considerar si la persona tiene bajo peso o presenta obesidad mórbida. En cambio, al utilizar log(bmi), el modelo capta que pasar de un BMI de 15 a 25 (es decir, de bajo peso a sobrepeso) tiene un impacto considerable y rápido en la presión arterial. Sin embargo, pasar de un BMI de 40 a 50 (obesidad extrema) continúa aumentando la presión, pero a un ritmo más lento.
+
+Las ventajas de utilizar el modelo lineal son que es fácil de interpretar y de explicar, además de ser sencillo de implementar. Entre sus desventajas, se encuentra que, para niveles muy altos de BMI, puede asumir valores de presión arterial exagerados; además, presenta un AIC mayor en comparación con el otro modelo.
+
+Por otro lado, las ventajas del segundo modelo son que corrige los problemas del anterior, especialmente para niveles altos o cambios drásticos de BMI, ya que modela un impacto más realista sobre la presión diastólica. Asimismo, su AIC es considerablemente menor. En cuanto a sus desventajas, la principal dificultad radica en la interpretación del término log(bmi).
+
+Por último, como opinión personal, me quedaría con el segundo modelo que construimos.
+
+# 2. Análisis inferencial de la eficacia de insecticidas en la mortalidad de mosquitos.
+Se nos proporcionaron datos correspondientes a 934 insectos expuestos a distintas dosis de tres insecticidas diferentes. Después de seis días, se evaluó si los insectos habían muerto. Bajo el supuesto de que el costo de los insecticidas es el mismo, el objetivo del análisis es identificar, para cada insecticida, la dosis mínima necesaria para alcanzar una mortalidad del 70% de los insectos. Asimismo, se busca determinar si, al comparar dichas dosis mínimas, es posible establecer si alguno de los insecticidas es más eficaz que los demás.  
+Comenzaremos el análisis presentando los datos a continuación.
+```{r}
+insecticidas <- read_delim("C:/Users/josem/OneDrive/Documentos/Tarea_Seminario_Estadistica/Tarea3.txt",delim = ",")
+
+insecticidas<- insecticidas %>%
+        mutate(Propor = Killed/Number)
+
+insecticidas$Insecticide <- as.factor(insecticidas$Insecticide)
+
+ggplot(insecticidas, aes(x = Deposit, y=Propor, color= Insecticide))+ 
+  
+  geom_point(size = 3, alpha = 0.8) +
+  
+  # Etiquetas, títulos y nombres de ejes más descriptivos
+  labs(
+    title = "Efectividad por tipo de Insecticida",
+    subtitle = "Proporción observada en función del depósito",
+    x = "Cantidad de Depósito (Deposit)",
+    y = "Proporción (Propor)",
+    color = "Insecticida" # Limpia el título de la leyenda
+  ) +
+  
+  # Usamos una paleta de colores predefinida más elegante (ej. Set1 o Dark2)
+  scale_color_brewer(palette = "Set1") +
+  
+  # Quitamos el fondo gris para usar un tema minimalista y limpio
+  theme_minimal() +
+  
+  # Ajustes finos para que el título destaque más
+  theme(
+    plot.title = element_text(face = "bold", size = 14),
+    plot.subtitle = element_text(color = "gray30"),
+    legend.position = "right" 
+  )
+```
+Dada la gráfica, podemos afirmar que el insecticida C es más eficaz que los insecticidas A y B. Asimismo, los insecticidas A y B parecen tener una efectividad similar. Como es de esperarse, a medida que aumenta la cantidad de insecticida, la proporción de mosquitos muertos también se incrementa.
+En la siguiente tabla podremos observar los diferentes tipos de modelos que desarrollamos:
+```{r tabla-resumen-modelos, echo=FALSE, warning=FALSE, message=FALSE}
+resumen_modelos <- data.frame(
+  Distribucion = rep("Binomial", 6),
+  Liga = c("logit", "probit", "cloglog", "logit", "probit", "cloglog"),
+  Formula = c(
+    # Modelos 1 al 3: Interacción Lineal (Genera 6 betas en total)
+    "b0 + b1(InsB) + b2(InsC) + b3log(D) + b4(InsB*log(D)) + b5(InsC*log(D))",
+    "b0 + b1(InsB) + b2(InsC) + b3log(D) + b4(InsB*log(D)) + b5(InsC*log(D))",
+    "b0 + b1(InsB) + b2(InsC) + b3log(D) + b4(InsB*log(D)) + b5(InsC*log(D))",
+    
+    # Modelos 4 al 6: Interacción Cuadrática (Genera 9 betas en total)
+    "b0 + b1(InsB) + b2(InsC) + b3log(D) + b4log(D)^2 + b5(InsB*log(D)) + b6(InsC*log(D)) + b7(InsB*log(D)^2) + b8(InsC*log(D)^2)",
+    "b0 + b1(InsB) + b2(InsC) + b3log(D) + b4log(D)^2 + b5(InsB*log(D)) + b6(InsC*log(D)) + b7(InsB*log(D)^2) + b8(InsC*log(D)^2)",
+    "b0 + b1(InsB) + b2(InsC) + b3log(D) + b4log(D)^2 + b5(InsB*log(D)) + b6(InsC*log(D)) + b7(InsB*log(D)^2) + b8(InsC*log(D)^2)"
+  ),
+  AIC = c(976.24, 975.12, 988.85, 956.54, 957.64, 955.33)
+)
+
+# 2. Generando la tabla con formato profesional
+resumen_modelos %>%
+  rename(
+    Distribución = Distribucion,
+    `Función Liga` = Liga,
+    Fórmula = Formula
+  ) %>%
+  kable(format = "latex", booktabs = TRUE, align = "c", 
+        caption = "Resumen de Modelos GLM Binomiales Construidos") %>%
+  kable_styling(
+    latex_options = c("striped", "hold_position"), 
+    position = "center",
+    full_width = FALSE
+  ) %>%
+  # Obligamos a la columna 3 (Fórmula) a medir máximo 9cm para que haga salto de línea
+  column_spec(3, width = "9cm")
+```
+```{r tabla-componentes, echo=FALSE, warning=FALSE, message=FALSE}
+# 1. Creando los datos con las ecuaciones simplificadas
+tabla_expresiones <- data.frame(
+  Modelo = c(rep("Interacción Lineal (Modelos 1, 2, 3)", 3), 
+             rep("Interacción Cuadrática (Modelos 4, 5, 6)", 3)),
+  Insecticida = rep(c("A", "B", "C"), 2),
+  Expresion = c(
+    # --- Fórmulas para el Modelo Lineal ---
+    "b0 + b3log(D)",
+    "(b0 + b1) + (b3 + b4)log(D)",
+    "(b0 + b2) + (b3 + b5)log(D)",
+    
+    # --- Fórmulas para el Modelo Cuadrático ---
+    "b0 + b3log(D) + b4log(D)^2",
+    "(b0 + b1) + (b3 + b5)log(D) + (b4 + b7)log(D)^2",
+    "(b0 + b2) + (b3 + b6)log(D) + (b4 + b8)log(D)^2"
+  )
+)
+
+# 2. Generando la tabla
+tabla_expresiones %>%
+  rename(
+    `Tipo de Modelo` = Modelo,
+    `Componente Lineal` = Expresion
+  ) %>%
+  kable(format = "latex", booktabs = TRUE, align = "llc", 
+        caption = "Expresiones del componente lineal por tipo de insecticida") %>%
+  kable_styling(
+    latex_options = c("striped", "hold_position"), 
+    position = "center",
+    full_width = FALSE
+  ) %>%
+  # Esta línea fusiona las celdas de la primera columna para que no se repita el texto
+  collapse_rows(columns = 1, latex_hline = "major", valign = "middle") %>%
+  # Le damos buen espacio a la fórmula
+  column_spec(3, width = "7cm")
+```
+A partir de los valores de AIC obtenidos anteriormente, podemos concluir que la inclusión del término $ln(Deposit)^2$ proporciona una mejora significativa con respecto al modelo que únicamente considera $ln(Deposit)$. Aunque, como se observa en la Tabla 5, la expresión del componente lineal resulta más compleja, este ajuste adicional permite obtener un modelo con mejor desempeño.
+
+El modelo que se escogio es con una funcion liga $cloglog$:
+$$\scriptsize{\boldsymbol{E[bpdiast]\beta_0 + \beta_1(\text{Ins}_B) + \beta_2(\text{Ins}_C) + \beta_3\log(D) + \beta_4\log(D)^2 + \beta_5(\text{Ins}_B \cdot \log(D)) + \beta_6(\text{Ins}_C \cdot \log(D)) + \beta_7(\text{Ins}_B \cdot \log(D)^2) + \beta_8(\text{Ins}_C \cdot \log(D)^2)}}$$
+Verificaremos supuestos, para poder utilizarlo
+
+```{r diagnosticos-dharma, fig.width=10, fig.height=5, fig.align='center', out.width='50%'}
+library(dplyr)
+library(DHARMa)
+
+n <- c(2, 52, 4, 49,18,33,23,19,26,7,32,22,1,53,13,40,19,35,26,28,41,13,37,17,27,27,36,18,45,9,47,7,47,7,49,5)
+Y <- factor(c("Yes", "No", "Yes", "No", "Yes", "No", "Yes", "No","Yes", "No", "Yes", "No", "Yes", "No", "Yes", "No","Yes", "No", "Yes", "No", "Yes", "No", "Yes", "No","Yes", "No", "Yes", "No", "Yes", "No", "Yes", "No","Yes", "No", "Yes","No"))
+Insecticid <- factor(c("A","A","A","A","A","A","A","A","A","A","A","A","B","B","B","B","B","B","B","B","B","B","B","B","C","C","C","C","C","C","C","C","C","C","C","C"))
+Deposid <- c(2, 2,2.64,2.64,3.48,3.48,4.59,4.59,6.06,6.06,8,8,2, 2,2.64,2.64,3.48,3.48,4.59,4.59,6.06,6.06,8,8,2, 2,2.64,2.64,3.48,3.48,4.59,4.59,6.06,6.06,8,8)
+
+DatosAg <- data.frame(n,Y,Insecticid,Deposid)
+
+# Transformando en datos desagrupados
+DatosAg <- DatosAg %>% group_by(Y,Insecticid,Deposid) %>%
+  do(data.frame(unos= rep(1, .$n)))
+
+# Creando el modelo
+fitcll2 <- glm(Y ~ Insecticid * poly(log(Deposid), 2, raw = TRUE), family = binomial(link="cloglog"), data=DatosAg)
+
+# Prueba de supuestos
+set.seed(123)
+fit2res <- simulateResiduals(fittedModel = fitcll2)
+plot(fit2res)
+```
+Observamos que,la gráfica de la izquierda, los datos se encuentran perfectamente sobre la recta roja. El test KS obtuvo un p-valor de 0.48791, por lo que, para un nivel de significancia de 0.05, podemos decir que nuestro modelo proviene de la distribución teórica con la función de liga que escogimos. El test de dispersión obtuvo un p-valor de 0.936; así, para un nivel de significancia de 0.05, la varianza se modela adecuadamente. Por último, en la gráfica de la derecha, los puntos están bien dispersos por todo el cuadrado y las líneas grises se encuentran casi perfectamente sobre las líneas punteadas, por lo que la prueba de linealidad sale muy bien.
+
+Ya con los supuestos verificados, empecemos a trabajar; la siguiente gráfica muestra los resultados de la estimación puntual para el valor de probabilidad de que un insecto muera.
+
+```{r}
+# 2. Crear un nuevo conjunto de datos para las líneas del modelo
+# Generamos un rango de edades suave (100 puntos entre la edad mínima y máxima)
+Depositseq <- seq(2, 8, length.out = 100)
+
+# Cruzamos las edades con las ciudades que tienes en tus datos
+tipoInsec <- unique(insecticidas$Insecticide) 
+datos_pred <- expand.grid(Deposid = Depositseq, Insecticid = tipoInsec)
+
+# 3. Calcular las predicciones del modelo
+# type = "response" revierte la transformación logarítmica y nos da el valor esperado
+datos_pred$datos_predict <- predict(fitcll2, newdata = datos_pred, type = "response")
+
+# 4. Construir la gráfica
+ggplot() +
+  # Capa 1: Puntos de los datos reales
+  geom_point(data = insecticidas, 
+             aes(x = Deposit, y = Propor, color = Insecticide), 
+             alpha = 0.5, size = 2) +
+  
+  # Capa 2: Líneas continuas de tu modelo fitcll2
+  geom_line(data = datos_pred, 
+            aes(x = Deposid, y = datos_predict, color = Insecticid), 
+            linewidth = 1.2) +
+  
+  # Estética y etiquetas
+    labs(
+    title = "Efectividad por tipo de Insecticida",
+    subtitle = "Proporción observada en función del depósito",
+    x = "Cantidad de Depósito (Deposit)",
+    y = "Proporción (Propor)",
+    color = "Insecticida" # Limpia el título de la leyenda
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+Podemos observar que el insecticida C es superior a los otros dos insecticidas. Asimismo, es razonable considerar que los insecticidas A y B presentan una efectividad muy similar. Como se mencionó anteriormente, a mayor depósito de insecticida, se observa una mayor proporción de mortalidad en los insectos.
+
+Que tal si nos preguntáramos ¿cual es la dosis mínima para cada insecticida con la que se  puede indicar que el 70% de los insectos se muere?.
+```{r}
+# 1. Crear la tabla (data frame) con los valores exactos
+resultados_b <- data.frame(
+  Insecticida = c("A", "B", "C"),
+  Dosis_Min_70 = c(5.941311, 6.398266, 2.743435)
+)
+
+# Imprimir la tabla con formato elegante para tu reporte
+kable(resultados_b, 
+      align = "c", 
+      col.names = c("Tipo de Insecticida", "Dosis Mínima (Para 70% Efectividad)")) %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), 
+                full_width = FALSE, 
+                position = "center")
+```
+Considerando sólo la menor de las dosis, nos gustaria indicar que un Insecticida C es mejor, por lo que planteamos la siguiente prueba de hipotesis:
+$$H_0 : \beta_2 <= 0, \beta_3-\beta_2 <= 0 \quad vs. \quad H_a : \beta_1>0, \beta_3-\beta_2> 0$$
+Se rechaza $H_0$ ya que los dos p-valores tienen valor menor 1e-10, donde podemos concluir que el Insecticida C es mejor que el A y B.
+
+Por ultimo corroboremos lo que benimos sospechando desde hace mucho, el Insecticida A y B tienen un desempeño similar, para demostrar esto planteamos la siguiente prueba de hipotesis:
+$$H_0 : \beta_1 = 0, \beta_5 =0, \beta_7 = 0 \quad vs. \quad H_a : \beta_1 \neq 0, \beta_5\neq 0, \beta_7\neq 0$$
+Donde NO rechazamos $H_0$ ya que los tres p-valores tienen una significansia de arriba de 0.155, 0.164, 0.169, donde podemos concluir que el Insecticida A y B, tienen el mismo desempeño. 
+
+# 3. Inferencia estadística del número de casos confirmados de una enfermedad viral por grupo de edad y ciudad. 
+Se proporcionaron datos donde se tiene información sobre el número de casos confirmados y registrados de una enfermedad viral por grupo de edad y ciudad. Además se cuenta con el total de personas que estuvieron en riesgo de contraer la enfermedad. 
+El objetivo del análisis es identificar si a mayor la incidencia de la enfermedad. 
+Comenzaremos el análisis presentando los datos a continuación.
+```{r}
+datosConteo <- read_delim("C:/Users/josem/OneDrive/Documentos/Tarea_Seminario_Estadistica/datos_ejercicio_4.txt")
+
+#creamos un termino offset
+datosConteo$logn = log(datosConteo$n)
+datosConteo$city = as.factor(datosConteo$city)
+
+ggplot(datosConteo, aes(x = age.Num, y = cases/n, color = city)) +
+  # 1. Puntos más grandes para mejor visibilidad
+  geom_point(size = 3, alpha = 0.8) + 
+  
+  # 2. Tema minimalista (quita el fondo gris por defecto)
+  theme_minimal() + 
+  
+  # 3. Etiquetas y títulos limpios y profesionales
+  labs(
+    title = "Tasa de casos por grupo de edad",
+    subtitle = "Comparativa entre Chicago, Dallas y Minneapolis",
+    x = "Edad (años)",
+    y = "Proporción de Casos (casos / n)",
+    color = "Ciudad:"
+  ) +
+  # 4. Ajustes de diseño de texto y leyenda
+  theme(
+    plot.title = element_text(face = "bold", size = 14),
+    legend.position = "bottom", # Mueve la leyenda abajo para dar más ancho a la gráfica
+    panel.grid.minor = element_blank() # Limpia las líneas de cuadrícula innecesarias
+  )
+```
+Se puede observar que conforme la edad avanza la proporción de casos también aumenta, podriamos observar que existe una misma proporciones de casos en los estados de Dallas y Minneapolis, en las edades mas tempranas de 20 a 40 años, la proporcion de casos es bajisima casi cercana a cero, apartir de los 50 años , la tasa de casos comienza a dispararse de forma casi exponencial. Tambien podemos notar que en edaes de 20 a 40 años, el lugar de residencia no parece importar, las 3 ciudades coinciden.
+
+Manos a la obra, empezaremos por buscar un modelo adecuado para los datos, donde en la tabla de abajo resumimos, cada uno de los modelos que podemos utilizar.
+
+```{r tabla-modelos-conteo, echo=FALSE, warning=FALSE, message=FALSE}
+# 1. Creando el data frame con los modelos de la imagen y las ciudades reales
+resumen_modelos_conteo <- data.frame(
+  Distribucion = c(rep("Poisson", 3), rep("Binomial Negativa", 3)),
+  Liga = rep("log", 6),
+  Formula = c(
+    # Modelos Poisson
+    "b0 + b1(Dallas) + b2(Minneapolis) + b3(age.Num) + b4(Dallas*age.Num) + b5(Minneapolis*age.Num) + logn",
+    "b0 + b1(Dallas) + b2(Minneapolis) + b3(sqrt(age.Num)) + b4(Dallas*sqrt(age.Num)) + b5(Minneapolis*sqrt(age.Num)) + logn",
+    "b0 + b1(Dallas) + b2(Minneapolis) + b3(log(age.Num)) + b4(Dallas*log(age.Num)) + b5(Minneapolis*log(age.Num)) + logn",
+    
+    # Modelos Binomial Negativa
+    "b0 + b1(Dallas) + b2(Minneapolis) + b3(age.Num) + b4(Dallas*age.Num) + b5(Minneapolis*age.Num) + logn",
+    "b0 + b1(Dallas) + b2(Minneapolis) + b3(sqrt(age.Num)) + b4(Dallas*sqrt(age.Num)) + b5(Minneapolis*sqrt(age.Num)) + logn",
+    "b0 + b1(Dallas) + b2(Minneapolis) + b3(log(age.Num)) + b4(Dallas*log(age.Num)) + b5(Minneapolis*log(age.Num)) + logn"
+  ),
+  # Sustituye estos NA con los valores AIC que te arrojen los summary()
+  AIC = c(1203.1805, 1064.6840, 1081.4630, 271.2174, 257.8338,247.9115) 
+)
+
+# 2. Generando la tabla con formato profesional
+resumen_modelos_conteo %>%
+  rename(
+    Distribución = Distribucion,
+    `Función Liga` = Liga,
+    Fórmula = Formula
+  ) %>%
+  kable(format = "latex", booktabs = TRUE, align = "c", 
+        caption = "Resumen de Modelos de Conteo Construidos") %>%
+  kable_styling(
+    latex_options = c("striped", "hold_position"), 
+    position = "center",
+    full_width = FALSE
+  ) %>%
+  # Damos buen ancho para que las fórmulas largas se dividan en varios renglones sin salirse de la hoja
+  column_spec(3, width = "9cm")
+```
+
+Donde podemos observar que el modelo de Binomial Negativa es considerablemente mejor que el modelo de Poisson. Por lo tanto, el modelo a elegir será el siguiente:
+$$\scriptsize{\boldsymbol{E[bpdiast]\beta_0 + \beta_1(\text{Dallas}) + \beta_2(\text{Minneapolis}) + \beta_3\log(\text{age.Num}) + \beta_4(\text{Dallas} \cdot \log(\text{age.Num})) + \beta_5(\text{Minneapolis} \cdot \log(\text{age.Num})) + \log(n)}}$$
+Verificaremos los supuestos con las graficas que se presentan a continuacion:
+```{r residuales-binneg3, fig.width=7, fig.height=4, out.width="50%", fig.align="center"}
+# Ajuste del modelo
+Binneg3 <- glm.nb(cases ~ city*I(log(age.Num)) + offset(logn), data = datosConteo, link= "log") 
+
+# Gráfica de residuales DHARMa
+plot(simulateResiduals(fittedModel = Binneg3))
+```
+Observamos que, en la gráfica de la izquierda, la mayoría de los datos se encuentran cercanos a la recta roja, lo que indica un buen ajuste del modelo. El test KS obtuvo un p-valor de 0.81943, por lo que, para un nivel de significancia de 0.05, no se rechaza que el modelo provenga de la distribución teórica con la función de liga seleccionada.
+
+El test de dispersión obtuvo un p-valor de 0.448; así, para un nivel de significancia de 0.05, la varianza se modela adecuadamente. Por último, aunque podría haber ligeras limitaciones debido al tamaño de la muestra —lo que impide que los puntos se distribuyan completamente en todo el cuadrado—, se observa una distribución aproximadamente uniforme. Además, las líneas grises se encuentran casi perfectamente alineadas con las líneas punteadas, con ligeras desviaciones en el extremo final.
+
+Asimismo, el gráfico de residuos DHARMa frente a valores predichos no muestra problemas relevantes, por lo que la suposición de linealidad se considera adecuadamente satisfecha.
+Ahora si comenzando con nuestro análisis, nos gustaría saber si a mayor edad es mayor la incidencia de la enfermedad, donde por medio de una prueba de hipotesis lo aseguraremos.
+Planteamos lo siguiente: 
+$$H_0 : \beta_3 <= 0, \beta_3+\beta_4 <= 0 \beta_3+\beta_5 <= 0 \quad vs. \quad H_a : \beta_3 > 0, \beta_3+\beta_4 > 0, \beta_3+\beta_5 > 0 $$
+Se rechaza $H_0$ ya que los tres p-valores tienen valor menor 1e-10, donde podemos concluir que a mayor edad es mayor la incidencia de la enfermedad. 
+
+Otra pregunta de interés seria si es posible concluir que la incidencia para todas las edades es la misma entre todas las ciudades. Que con la siguiente prueba de hipotesis lo aseguraremos: 
+$$H_0 : \beta_1 = 0, \beta_2 =0, \beta_4 = 0 \beta_5 = 0 \quad vs. \quad H_a : \beta_1 \neq 0, \beta_2\neq 0, \beta_4\neq 0,\beta_5\neq 0$$
+Donde NO rechazamos $H_0$ ya que el p-valor es de 0.58 de la prueba Ji, donde no podemos concluir que la incidencia para todas las edades es la misma entre todas las ciudades.
+```{r}
+# 1. Calcular la tasa de incidencia real en tus datos originales
+datosConteo$tasa_real <- datosConteo$cases / datosConteo$n
+
+# 2. Crear un nuevo conjunto de datos para las líneas del modelo
+# Generamos un rango de edades suave (100 puntos entre la edad mínima y máxima)
+edades_seq <- seq(min(datosConteo$age.Num), max(datosConteo$age.Num), length.out = 100)
+
+# Cruzamos las edades con las ciudades que tienes en tus datos
+ciudades <- unique(datosConteo$city)
+datos_pred <- expand.grid(age.Num = edades_seq, city = ciudades)
+
+# Aplicamos el truco del offset: fijamos logn = 0 para obtener la tasa por persona
+datos_pred$logn <- 0
+
+# 3. Calcular las predicciones del modelo
+# type = "response" revierte la transformación logarítmica y nos da el valor esperado
+datos_pred$tasa_predicha <- predict(Binneg3, newdata = datos_pred, type = "response")
+
+# 4. Construir la gráfica
+ggplot() +
+  # Capa 1: Puntos de los datos reales
+  geom_point(data = datosConteo, 
+             aes(x = age.Num, y = tasa_real, color = city), 
+             alpha = 0.5, size = 2) +
+  
+  # Capa 2: Líneas continuas de tu modelo Binneg3
+  geom_line(data = datos_pred, 
+            aes(x = age.Num, y = tasa_predicha, color = city), 
+            linewidth = 1.2) +
+  
+  # Estética y etiquetas
+  labs(title = "Modelo de Incidencia de la Enfermedad",
+       subtitle = "Puntos = Datos observados | Líneas = Modelo ajustado (Binomial Negativa)",
+       x = "Edad (age.Num)",
+       y = "Tasa de Incidencia (Casos / Población en riesgo)",
+       color = "Ciudad") +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+```
+
+A partir de la gráfica que compara las tasas de incidencia observadas frente a las predicciones del modelo ajustado (Binomial Negativo), se pueden extraer conclusiones importantes sobre el rendimiento de este último.
+
+En primer lugar, el modelo logra capturar adecuadamente la tendencia general de los datos. Las curvas ajustadas reflejan correctamente que la incidencia de la enfermedad se mantiene en niveles mínimos durante las edades tempranas (20 a 40 años) y comienza a experimentar un crecimiento acelerado a partir de los 50 años. Asimismo, el modelo consigue diferenciar de manera clara las trayectorias de riesgo según la ciudad de residencia, que fue la segunda prueba de hipótesis que desarrollamos; proyecta adecuadamente a Dallas como la ciudad con la mayor incidencia esperada en adultos mayores, seguida por Minneapolis y dejando a Chicago con la menor tasa de las tres.
+
+# 4. Factores que influyen en el interés de estudiantes universitarios por cursar estudios de posgrado
+Se proporcionaron datos de 400 estudiantes universitarios donde contiene información sobre su interés de aplicar a una maestría o doctorado.
+El interés es identificar si entre los factores que definen este interés están: el tipo de universidad ya sea privada o publica, si alguno de sus pafres estudió un progrado y su promedio actual en sus estudios universitarios. 
+Comenzaremos el análisis graficando los datos, para poder hacernos una idea
+```{r}
+#Preparamos la base de datos
+datosCategoricos <- read_delim("C:/Users/josem/OneDrive/Documentos/Tarea_Seminario_Estadistica/datos_ejercicio_5.txt")
+
+datosCategoricos <- datosCategoricos %>%
+  select(apply, pared, public, gpa)
+
+datosCategoricos$apply = as.factor(datosCategoricos$apply)
+datosCategoricos$pared = as.factor(datosCategoricos$pared)
+datosCategoricos$public = as.factor(datosCategoricos$public)
+
+#i) 
+#Creamos la grafica
+#Calculamos la frecuencias relativas de cada estudiante
+frecuencias_relativas <- datosCategoricos %>%
+  group_by(apply,pared,public)%>%
+  summarise(NPersonas = n(), .groups = "drop")%>%
+  mutate(FRelativas = NPersonas/400)
+
+#Renombramos las variables tipo factor
+frecuencias_relativas <- frecuencias_relativas %>%
+  mutate(public = factor(public, levels = c("0", "1"), labels = c("private","public")), pared = factor(pared, levels = c("0","1"), labels = c("No", "Si")), apply = factor(apply, levels = c("unlikely", "somewhat likely", "very likely")))
+
+#Creamos un grafico
+ggplot(frecuencias_relativas, aes(x = public, y=FRelativas, fill = apply))+
+  
+  geom_bar(stat = "identity", position = "dodge")+
+  
+  #creamos una subgrafica
+  facet_wrap(~pared)+
+  
+  #Etiquetas
+  labs(title = "Interés en Estudios de Posgrado según Tipo de Universidad y Educación Parental",
+       x = "Tipo de Universidad",
+       y = "Frecuencia Relativa",
+       fill = "Interes") +
+  theme_minimal()
+```
+A partir de la gráfica de barras que analiza la frecuencia relativa del interés de los estudiantes en cursar estudios de posgrado, se pueden destacar varias tendencias importantes.
+
+En primer lugar, se observa que la mayor parte de la población representada en este conjunto de datos estudia en universidades privadas y proviene de familias donde los padres no cuentan con estudios de posgrado (representado por las barras más altas en el panel izquierdo). De manera generalizada, la postura predominante entre los estudiantes es considerar 'poco probable' (unlikely, en rojo) continuar con una educación de posgrado.
+
+Sin embargo, el nivel educativo de los padres juega un rol crucial como factor motivacional. Cuando los estudiantes tienen al menos un padre con estudios de posgrado (categoría 'Sí' en el eje horizontal), el interés por continuar estudiando aumenta notablemente. Este efecto es particularmente evidente en los alumnos de universidades privadas: en este grupo, la respuesta 'algo probable' (somewhat likely, en verde) crece al punto de superar a la opción 'poco probable' (unlikely, en rojo), mostrando un cambio claro en la actitud. En las universidades públicas se observa un patrón de mejora similar, aunque las proporciones totales son mucho menores.
+
+Como tenemos una variable continua, podemos obtener una gráfica boxplot que describa las distribuciones del promedio de los estudiantes para los tres niveles de aplicación.
+```{r}
+
+ggplot(datosCategoricos, aes(y = gpa, fill = apply)) +
+  geom_boxplot(color = "black", alpha = 0.8) + 
+  theme_minimal() +
+  labs(
+    title = "Distribución del Promedio de los estudiantes por categoría",
+    y = "GPA"
+  )
+```
+A partir del diagrama de caja que muestra la distribución del promedio de calificaciones (GPA) segmentado por la intención del estudiante de aplicar al programa, se puede identificar una tendencia clara en el comportamiento académico.
+
+Se observa que los estudiantes que consideran 'muy probable' (very likely, en azul) realizar su aplicación presentan un desempeño académico superior en comparación con el resto. Este grupo no solo registra la mediana de GPA más alta de la muestra (situándose por encima de 3.0), sino que la concentración del 50% de sus datos centrales (representada por la caja) se ubica en un rango visiblemente superior al de las otras dos categorías.
+
+Por otro lado, los grupos de estudiantes catalogados como 'poco probables' (unlikely, en verde) y 'algo probables' (somewhat likely, en rojo) muestran distribuciones bastante similares entre sí, ambos con medianas que rondan o caen ligeramente por debajo del 3.0. No obstante, destaca que el grupo 'poco probable' exhibe una mayor dispersión hacia el extremo inferior; su bigote inferior se extiende hasta valores por debajo de 2.0, indicando que los estudiantes con los promedios más bajos del conjunto de datos tienden a no tener intención de aplicar
+Con los datos analizados pasamos a crear un modelo logistico multinomial.
+La tabla de abajo muestra los dos modelos
+```{r tabla-modelos-completos, echo=FALSE, warning=FALSE, message=FALSE}
+# Asegúrate de tener cargadas: library(dplyr), library(knitr), library(kableExtra)
+
+# 1. Creando el data frame con todos los modelos
+resumen_modelos <- data.frame(
+  Modelo = c(
+    "multi_interaciones", 
+    "multi_no_interacciones", 
+    "multi_nopro", 
+    "multi_pro"
+  ),
+  Distribucion = c(
+    "Multinomial", 
+    "Multinomial",
+    "Ordinal Acumulada (No prop.)", 
+    "Ordinal Acumulada (Proporcional)"
+  ),
+  Liga = rep("logit", 4),
+  Formula = c(
+    # Modelos Multinomiales
+    "b0 + b1(pared) + b2(public) + b3(gpa) + b4(pared*public) + b5(pared*gpa) + b6(public*gpa) + b7(pared*public*gpa)",
+    "b0 + b1(pared) + b2(public) + b3(gpa)",
+    
+    # Modelos Ordinales Acumulativos
+    "b0_j + b1_j(pared) + b2_j(public) + b3_j(gpa)",
+    "b0_j + b1(pared) + b2(public) + b3(gpa)"
+  ),
+  # Valores AIC
+  AIC = c(733.1648, 729.994, 731.3058, 731.3058) 
+)
+
+# 2. Generando la tabla con formato profesional
+resumen_modelos %>%
+  rename(
+    Distribución = Distribucion,
+    `Función Liga` = Liga,
+    Fórmula = Formula
+  ) %>%
+  kable(format = "latex", booktabs = TRUE, align = "c", 
+        caption = "Resumen de Modelos Multinomiales y Ordinales Construidos") %>%
+  kable_styling(
+    latex_options = c("striped", "hold_position", "scale_down"), # Se agregó "scale_down"
+    position = "center",
+    full_width = FALSE,
+    font_size = 9 # Reducimos el tamaño de la letra para hacer la tabla más compacta
+  ) %>%
+  column_spec(4, width = "6cm")
